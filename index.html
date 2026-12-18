@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Trace Cam</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: #f9fafb;
+      background: #111827;
+      font: 16px system-ui, sans-serif;
+    }
+
+    header {
+      padding: 16px;
+      text-align: center;
+    }
+
+    header h1 { margin: 0; font-size: 1.4rem; }
+    header p { margin: 6px 0 0; color: #cbd5e1; font-size: .9rem; }
+
+    main {
+      width: min(100%, 760px);
+      margin: 0 auto;
+      padding: 0 12px 24px;
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: min(68vh, 720px);
+      min-height: 320px;
+      overflow: hidden;
+      border-radius: 14px;
+      background: #263244;
+      touch-action: none;
+    }
+
+    #camera {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    #placeholder {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: #d1d5db;
+      text-align: center;
+    }
+
+    #overlay {
+      position: absolute;
+      left: 25%;
+      top: 20%;
+      width: 50%;
+      max-height: 85%;
+      object-fit: contain;
+      opacity: .5;
+      mix-blend-mode: multiply;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-drag: none;
+      cursor: grab;
+    }
+
+    #overlay:active { cursor: grabbing; }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-top: 14px;
+    }
+
+    button, .upload {
+      min-height: 44px;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 9px;
+      color: #111827;
+      background: #f9fafb;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    button.primary { background: #60a5fa; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+
+    .upload input { display: none; }
+
+    .slider-row {
+      display: flex;
+      flex: 1 1 220px;
+      min-height: 44px;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      border-radius: 9px;
+      background: #263244;
+    }
+
+    .slider-row input { width: 100%; }
+
+    #status {
+      min-height: 1.4em;
+      margin: 12px 2px 0;
+      color: #cbd5e1;
+      font-size: .9rem;
+    }
+
+    @media (max-width: 480px) {
+      #stage { height: 62vh; min-height: 300px; }
+      .controls > button, .controls > .upload { flex: 1; text-align: center; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Trace Cam</h1>
+    <p>Place your drawing over the camera view and trace.</p>
+  </header>
+
+  <main>
+    <div id="stage">
+      <video id="camera" autoplay playsinline muted></video>
+      <div id="placeholder">Start the camera, then upload a drawing to begin.</div>
+      <img id="overlay" alt="Tracing drawing" hidden draggable="false">
+    </div>
+
+    <div class="controls">
+      <button id="startBtn" class="primary">Start camera</button>
+      <button id="switchBtn" disabled>Switch camera</button>
+      <button id="stopBtn" disabled>Stop camera</button>
+
+      <label class="upload">
+        Upload drawing
+        <input id="fileInput" type="file" accept="image/*">
+      </label>
+
+      <div class="slider-row">
+        <label for="opacity">Opacity</label>
+        <input id="opacity" type="range" min="10" max="100" value="50">
+        <span id="opacityValue">50%</span>
+      </div>
+
+      <button id="resetBtn">Reset overlay</button>
+    </div>
+
+    <p id="status" role="status">Camera is off.</p>
+  </main>
+
+  <script>
+    const video = document.querySelector("#camera");
+    const stage = document.querySelector("#stage");
+    const overlay = document.querySelector("#overlay");
+    const placeholder = document.querySelector("#placeholder");
+    const status = document.querySelector("#status");
+    const startBtn = document.querySelector("#startBtn");
+    const switchBtn = document.querySelector("#switchBtn");
+    const stopBtn = document.querySelector("#stopBtn");
+    const fileInput = document.querySelector("#fileInput");
+    const opacity = document.querySelector("#opacity");
+    const opacityValue = document.querySelector("#opacityValue");
+
+    let stream = null;
+    let facingMode = "environment";
+    let imageUrl = null;
+    let drag = null;
+
+    async function startCamera() {
+      stopCamera(false);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        status.textContent = "Camera access isn't available here. Open this page over HTTPS.";
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: facingMode } }
+        });
+        video.srcObject = stream;
+        await video.play();
+        placeholder.hidden = true;
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        switchBtn.disabled = false;
+        status.textContent = "Camera is on. Drag the drawing to position it.";
+      } catch (error) {
+        status.textContent = error.name === "NotAllowedError"
+          ? "Camera permission was denied. Allow camera access in your browser settings and try again."
+          : "Couldn't start the camera. Check that a camera is available and try again.";
+      }
+    }
+
+    function stopCamera(showStatus = true) {
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      stream = null;
+      video.srcObject = null;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      switchBtn.disabled = true;
+      placeholder.hidden = false;
+      if (showStatus) status.textContent = "Camera is off.";
+    }
+
+    startBtn.addEventListener("click", startCamera);
+    stopBtn.addEventListener("click", () => stopCamera());
+
+    switchBtn.addEventListener("click", async () => {
+      facingMode = facingMode === "environment" ? "user" : "environment";
+      await startCamera();
+    });
+
+    fileInput.addEventListener("change", event => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = URL.createObjectURL(file);
+      overlay.src = imageUrl;
+      overlay.hidden = false;
+      overlay.style.left = "25%";
+      overlay.style.top = "20%";
+      overlay.style.width = "50%";
+      status.textContent = "Drawing loaded. Drag it to position; pinch or use the resize handle by dragging a corner.";
+    });
+
+    opacity.addEventListener("input", () => {
+      overlay.style.opacity = opacity.value / 100;
+      opacityValue.textContent = opacity.value + "%";
+    });
+
+    document.querySelector("#resetBtn").addEventListener("click", () => {
+      overlay.style.left = "25%";
+      overlay.style.top = "20%";
+      overlay.style.width = "50%";
+      opacity.value = 50;
+      opacityValue.textContent = "50%";
+      overlay.style.opacity = ".5";
+    });
+
+    overlay.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      overlay.setPointerCapture(event.pointerId);
+      const rect = overlay.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
+      const nearCorner = event.clientX > rect.right - 32 &&
+                         event.clientY > rect.bottom - 32;
+      drag = {
+        mode: nearCorner ? "resize" : "move",
+        startX: event.clientX,
+        startY: event.clientY,
+        left: rect.left - stageRect.left,
+        top: rect.top - stageRect.top,
+        width: rect.width,
+        stageRect
+      };
+    });
+
+    overlay.addEventListener("pointermove", event => {
+      if (!drag) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+
+      if (drag.mode === "resize") {
+        const newWidth = Math.max(60, drag.width + dx);
+        overlay.style.width = (newWidth / drag.stageRect.width * 100) + "%";
+      } else {
+        const left = Math.max(0, Math.min(drag.stageRect.width - overlay.offsetWidth, drag.left + dx));
+        const top = Math.max(0, Math.min(drag.stageRect.height - overlay.offsetHeight, drag.top + dy));
+        overlay.style.left = (left / drag.stageRect.width * 100) + "%";
+        overlay.style.top = (top / drag.stageRect.height * 100) + "%";
+      }
+    });
+
+    overlay.addEventListener("pointerup", () => { drag = null; });
+    overlay.addEventListener("pointercancel", () => { drag = null; });
+  </script>
+</body>
+</html>
