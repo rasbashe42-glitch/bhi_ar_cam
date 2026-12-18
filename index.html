@@ -71,6 +71,7 @@
       user-select: none;
       -webkit-user-drag: none;
       cursor: grab;
+      transform-origin: center center;
     }
 
     #overlay:active { cursor: grabbing; }
@@ -184,184 +185,235 @@
   </main>
 
   <script>
-    const video = document.querySelector("#camera");
-    const stage = document.querySelector("#stage");
-    const overlay = document.querySelector("#overlay");
-    const placeholder = document.querySelector("#placeholder");
-    const status = document.querySelector("#status");
-    const startBtn = document.querySelector("#startBtn");
-    const switchBtn = document.querySelector("#switchBtn");
-    const stopBtn = document.querySelector("#stopBtn");
-    const fileInput = document.querySelector("#fileInput");
-    const opacity = document.querySelector("#opacity");
-    const opacityValue = document.querySelector("#opacityValue");
+  const video = document.querySelector("#camera");
+  const stage = document.querySelector("#stage");
+  const overlay = document.querySelector("#overlay");
+  const placeholder = document.querySelector("#placeholder");
+  const status = document.querySelector("#status");
+  const startBtn = document.querySelector("#startBtn");
+  const switchBtn = document.querySelector("#switchBtn");
+  const stopBtn = document.querySelector("#stopBtn");
+  const fileInput = document.querySelector("#fileInput");
+  const opacity = document.querySelector("#opacity");
+  const opacityValue = document.querySelector("#opacityValue");
+  const resetBtn = document.querySelector("#resetBtn");
 
-    let stream = null;
-    let facingMode = "environment";
-    let imageUrl = null;
-    let drag = null;
+  let stream = null;
+  let facingMode = "environment";
+  let imageUrl = null;
+  let rotation = 0;
 
-    async function startCamera() {
-      stopCamera(false);
-      if (!navigator.mediaDevices?.getUserMedia) {
-        status.textContent = "Camera access isn't available here. Open this page over HTTPS.";
-        return;
-      }
+  const pointers = new Map();
+  let gesture = null;
 
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: facingMode } }
-        });
-        video.srcObject = stream;
-        await video.play();
-        placeholder.hidden = true;
-        startBtn.disabled = true;
-        stopBtn.disabled = false;
-        switchBtn.disabled = false;
-        status.textContent = "Camera is on. Drag the drawing to position it.";
-      } catch (error) {
-        status.textContent = error.name === "NotAllowedError"
-          ? "Camera permission was denied. Allow camera access in your browser settings and try again."
-          : "Couldn't start the camera. Check that a camera is available and try again.";
-      }
+  async function startCamera() {
+    stopCamera(false);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      status.textContent =
+        "Camera access isn't available here. Open this page over HTTPS.";
+      return;
     }
 
-    function stopCamera(showStatus = true) {
-      if (stream) stream.getTracks().forEach(track => track.stop());
-      stream = null;
-      video.srcObject = null;
-      startBtn.disabled = false;
-      stopBtn.disabled = true;
-      switchBtn.disabled = true;
-      placeholder.hidden = false;
-      if (showStatus) status.textContent = "Camera is off.";
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: facingMode } }
+      });
+
+      video.srcObject = stream;
+      await video.play();
+
+      placeholder.hidden = true;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      switchBtn.disabled = false;
+      status.textContent = "Camera is on.";
+    } catch (error) {
+      status.textContent = error.name === "NotAllowedError"
+        ? "Camera permission was denied. Allow camera access in your browser settings and try again."
+        : "Couldn't start the camera. Check that a camera is available and try again.";
+    }
+  }
+
+  function stopCamera(showStatus = true) {
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
     }
 
-    startBtn.addEventListener("click", startCamera);
-    stopBtn.addEventListener("click", () => stopCamera());
+    stream = null;
+    video.srcObject = null;
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    switchBtn.disabled = true;
+    placeholder.hidden = false;
 
-    switchBtn.addEventListener("click", async () => {
-      facingMode = facingMode === "environment" ? "user" : "environment";
-      await startCamera();
-    });
+    if (showStatus) {
+      status.textContent = "Camera is off.";
+    }
+  }
 
-    fileInput.addEventListener("change", event => {
-      const file = event.target.files[0];
-      if (!file) return;
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      imageUrl = URL.createObjectURL(file);
-      overlay.src = imageUrl;
-      overlay.hidden = false;
-      overlay.style.left = "25%";
-      overlay.style.top = "20%";
-      overlay.style.width = "50%";
-      status.textContent = "Drawing loaded. Drag it to position; pinch or use the resize handle by dragging a corner.";
-    });
+  startBtn.addEventListener("click", startCamera);
+  stopBtn.addEventListener("click", () => stopCamera());
 
-    opacity.addEventListener("input", () => {
-      overlay.style.opacity = opacity.value / 100;
-      opacityValue.textContent = opacity.value + "%";
-    });
+  switchBtn.addEventListener("click", async () => {
+    facingMode = facingMode === "environment" ? "user" : "environment";
+    await startCamera();
+  });
 
-    document.querySelector("#resetBtn").addEventListener("click", () => {
-      overlay.style.left = "25%";
-      overlay.style.top = "20%";
-      overlay.style.width = "50%";
-      opacity.value = 50;
-      opacityValue.textContent = "50%";
-      overlay.style.opacity = ".5";
-    });
+  fileInput.addEventListener("change", event => {
+    const file = event.target.files[0];
+    if (!file) return;
 
-    overlay.addEventListener("pointerdown", event => {
-      event.preventDefault();
-      overlay.setPointerCapture(event.pointerId);
-      const rect = overlay.getBoundingClientRect();
-      const stageRect = stage.getBoundingClientRect();
-      const nearCorner = event.clientX > rect.right - 32 &&
-                         event.clientY > rect.bottom - 32;
-      drag = {
-        mode: nearCorner ? "resize" : "move",
-        startX: event.clientX,
-        startY: event.clientY,
-        left: rect.left - stageRect.left,
-        top: rect.top - stageRect.top,
-        width: rect.width,
-        stageRect
+    if (!file.type.startsWith("image/")) {
+      status.textContent = "Please choose an image file.";
+      fileInput.value = "";
+      return;
+    }
+
+    if (imageUrl) {
+      URL.revokeObjectURL(imageUrl);
+    }
+
+    imageUrl = URL.createObjectURL(file);
+    overlay.src = imageUrl;
+    overlay.hidden = false;
+
+    overlay.style.left = "25%";
+    overlay.style.top = "20%";
+    overlay.style.width = "50%";
+    rotation = 0;
+    overlay.style.transform = "rotate(0deg)";
+
+    status.textContent =
+      "Drawing loaded. Drag to move, drag the bottom-right corner to resize, or use two fingers to zoom and rotate.";
+  });
+
+  opacity.addEventListener("input", () => {
+    overlay.style.opacity = opacity.value / 100;
+    opacityValue.textContent = opacity.value + "%";
+  });
+
+  resetBtn.addEventListener("click", () => {
+    overlay.style.left = "25%";
+    overlay.style.top = "20%";
+    overlay.style.width = "50%";
+    rotation = 0;
+    overlay.style.transform = "rotate(0deg)";
+
+    opacity.value = 50;
+    opacityValue.textContent = "50%";
+    overlay.style.opacity = "0.5";
+  });
+
+  function getDistance(a, b) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  function getAngle(a, b) {
+    return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+  }
+
+  function getStagePosition(styleValue, stageSize) {
+    return (parseFloat(styleValue) / 100) * stageSize;
+  }
+
+  function startGesture() {
+    const points = [...pointers.values()];
+    const stageRect = stage.getBoundingClientRect();
+
+    if (points.length >= 2) {
+      gesture = {
+        mode: "transform",
+        startDistance: Math.max(getDistance(points[0], points[1]), 1),
+        startAngle: getAngle(points[0], points[1]),
+        startWidth: overlay.offsetWidth,
+        startRotation: rotation
       };
+    } else if (points.length === 1) {
+      const point = points[0];
+      const imageRect = overlay.getBoundingClientRect();
+      const nearCorner =
+        point.x > imageRect.right - 36 &&
+        point.y > imageRect.bottom - 36;
+
+      gesture = {
+        mode: nearCorner ? "resize" : "move",
+        startX: point.x,
+        startY: point.y,
+        startLeft: getStagePosition(overlay.style.left, stageRect.width),
+        startTop: getStagePosition(overlay.style.top, stageRect.height),
+        startWidth: overlay.offsetWidth,
+        stageWidth: stageRect.width,
+        stageHeight: stageRect.height
+      };
+    } else {
+      gesture = null;
+    }
+  }
+
+  overlay.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    overlay.setPointerCapture(event.pointerId);
+
+    pointers.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY
     });
 
-    overlay.addEventListener("pointermove", event => {
-      if (!drag) return;
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
+    startGesture();
+  });
 
-      if (drag.mode === "resize") {
-        const newWidth = Math.max(60, drag.width + dx);
-        overlay.style.width = (newWidth / drag.stageRect.width * 100) + "%";
-      } else {
-        const left = Math.max(0, Math.min(drag.stageRect.width - overlay.offsetWidth, drag.left + dx));
-        const top = Math.max(0, Math.min(drag.stageRect.height - overlay.offsetHeight, drag.top + dy));
-        overlay.style.left = (left / drag.stageRect.width * 100) + "%";
-        overlay.style.top = (top / drag.stageRect.height * 100) + "%";
-      }
+  overlay.addEventListener("pointermove", event => {
+    if (!pointers.has(event.pointerId)) return;
+
+    pointers.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY
     });
 
-    overlay.addEventListener("pointerup", () => { drag = null; });
-    overlay.addEventListener("pointercancel", () => { drag = null; });
-    const drawingInput = document.querySelector("#drawingInput");
-const overlay = document.querySelector("#overlay");
-const stage = document.querySelector("#stage");
+    const points = [...pointers.values()];
 
-let drawingUrl = null;
+    if (points.length >= 2 && gesture?.mode === "transform") {
+      const scale =
+        getDistance(points[0], points[1]) / gesture.startDistance;
+      const newWidth = Math.max(60, gesture.startWidth * scale);
 
-drawingInput.addEventListener("change", (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
+      rotation =
+        gesture.startRotation +
+        getAngle(points[0], points[1]) -
+        gesture.startAngle;
 
-  if (drawingUrl) URL.revokeObjectURL(drawingUrl);
+      overlay.style.width =
+        `${(newWidth / stage.clientWidth) * 100}%`;
+      overlay.style.transform = `rotate(${rotation}deg)`;
+    } else if (points.length === 1 && gesture?.mode === "move") {
+      const point = points[0];
+      const left = gesture.startLeft + point.x - gesture.startX;
+      const top = gesture.startTop + point.y - gesture.startY;
 
-  drawingUrl = URL.createObjectURL(file);
-  overlay.src = drawingUrl;
-  overlay.hidden = false;
-});
+      overlay.style.left =
+        `${(left / gesture.stageWidth) * 100}%`;
+      overlay.style.top =
+        `${(top / gesture.stageHeight) * 100}%`;
+    } else if (points.length === 1 && gesture?.mode === "resize") {
+      const point = points[0];
+      const dx = point.x - gesture.startX;
+      const newWidth = Math.max(60, gesture.startWidth + dx);
 
-// Drag the drawing to position it over the camera view.
-let drag = null;
+      overlay.style.width =
+        `${(newWidth / gesture.stageWidth) * 100}%`;
+    }
+  });
 
-overlay.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  overlay.setPointerCapture(event.pointerId);
+  function endPointer(event) {
+    pointers.delete(event.pointerId);
+    startGesture();
+  }
 
-  const stageRect = stage.getBoundingClientRect();
-  const imageRect = overlay.getBoundingClientRect();
-
-  drag = {
-    startX: event.clientX,
-    startY: event.clientY,
-    left: imageRect.left - stageRect.left,
-    top: imageRect.top - stageRect.top,
-    stageRect
-  };
-});
-
-overlay.addEventListener("pointermove", (event) => {
-  if (!drag) return;
-
-  const left = drag.left + event.clientX - drag.startX;
-  const top = drag.top + event.clientY - drag.startY;
-
-  overlay.style.left = `${(left / drag.stageRect.width) * 100}%`;
-  overlay.style.top = `${(top / drag.stageRect.height) * 100}%`;
-});
-
-overlay.addEventListener("pointerup", () => {
-  drag = null;
-});
-
-overlay.addEventListener("pointercancel", () => {
-  drag = null;
-});
-  </script>
+  overlay.addEventListener("pointerup", endPointer);
+  overlay.addEventListener("pointercancel", endPointer);
+  overlay.addEventListener("lostpointercapture", endPointer);
+</script>
 </body>
 </html>
