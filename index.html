@@ -119,6 +119,24 @@
       color: #cbd5e1;
       font-size: .9rem;
     }
+    #stage {
+  position: relative;
+  overflow: hidden;
+}
+
+#overlay {
+  position: absolute;
+  left: 25%;
+  top: 20%;
+  width: 50%;
+  max-height: 85%;
+  object-fit: contain;
+  opacity: 0.8;
+  mix-blend-mode: multiply;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
 
     @media (max-width: 480px) {
       #stage { height: 62vh; min-height: 300px; }
@@ -136,6 +154,10 @@
     <div id="stage">
       <video id="camera" autoplay playsinline muted></video>
       <div id="placeholder">Start the camera, then upload a drawing to begin.</div>
+      <label>
+  Upload drawing
+  <input id="drawingInput" type="file" accept="image/*">
+</label>
       <img id="overlay" alt="Tracing drawing" hidden draggable="false">
     </div>
 
@@ -287,6 +309,59 @@
 
     overlay.addEventListener("pointerup", () => { drag = null; });
     overlay.addEventListener("pointercancel", () => { drag = null; });
+    const drawingInput = document.querySelector("#drawingInput");
+const overlay = document.querySelector("#overlay");
+const stage = document.querySelector("#stage");
+
+let drawingUrl = null;
+
+drawingInput.addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  if (drawingUrl) URL.revokeObjectURL(drawingUrl);
+
+  drawingUrl = URL.createObjectURL(file);
+  overlay.src = drawingUrl;
+  overlay.hidden = false;
+});
+
+// Drag the drawing to position it over the camera view.
+let drag = null;
+
+overlay.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  overlay.setPointerCapture(event.pointerId);
+
+  const stageRect = stage.getBoundingClientRect();
+  const imageRect = overlay.getBoundingClientRect();
+
+  drag = {
+    startX: event.clientX,
+    startY: event.clientY,
+    left: imageRect.left - stageRect.left,
+    top: imageRect.top - stageRect.top,
+    stageRect
+  };
+});
+
+overlay.addEventListener("pointermove", (event) => {
+  if (!drag) return;
+
+  const left = drag.left + event.clientX - drag.startX;
+  const top = drag.top + event.clientY - drag.startY;
+
+  overlay.style.left = `${(left / drag.stageRect.width) * 100}%`;
+  overlay.style.top = `${(top / drag.stageRect.height) * 100}%`;
+});
+
+overlay.addEventListener("pointerup", () => {
+  drag = null;
+});
+
+overlay.addEventListener("pointercancel", () => {
+  drag = null;
+});
   </script>
 </body>
 </html>
